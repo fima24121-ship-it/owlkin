@@ -10,6 +10,7 @@ import net.minecraft.client.render.entity.model.BipedEntityModel;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.MathHelper;
@@ -38,17 +39,30 @@ public class SkullRenderer implements ArmorRenderer {
             vc = consumers.getBuffer(RenderLayer.getEntityCutoutNoCull(TEXTURE));
             root.getChild("pupils").render(matrices, vc, light, OverlayTexture.DEFAULT_UV);
         }
+        root.getChild("hood").render(matrices, vc, light, OverlayTexture.DEFAULT_UV);
+        boolean heart = entity instanceof PlayerEntity player && OwlKing.hasHeart(player);
+        if (heart) root.getChild("horns").render(matrices, vc, light, OverlayTexture.DEFAULT_UV);
         matrices.pop();
 
         matrices.push();
         model.body.rotate(matrices);
         float flap = MathHelper.sin((entity.age) * 0.09f) * 0.18f;
         ModelPart right = root.getChild("right_wing"), left = root.getChild("left_wing");
+        if (heart) { // bigger wings that beat while flying
+            boolean air = !entity.isOnGround();
+            double moving = Math.hypot(entity.getX() - entity.prevX, entity.getZ() - entity.prevZ);
+            flap = air ? MathHelper.sin(entity.age * (moving > 0.1 ? 0.55f : 0.25f)) * 0.55f : flap;
+        }
         right.yaw = 0.45f + flap;
         left.yaw = -0.45f - flap;
+        float size = heart ? 1.5f : 1f;
         vc = consumers.getBuffer(RenderLayer.getEntityCutoutNoCull(TEXTURE));
+        root.getChild("plumage").render(matrices, vc, light, OverlayTexture.DEFAULT_UV);
+        matrices.push();
+        matrices.scale(size, size, 1);
         right.render(matrices, vc, light, OverlayTexture.DEFAULT_UV);
         left.render(matrices, vc, light, OverlayTexture.DEFAULT_UV);
+        matrices.pop();
         matrices.pop();
     }
 
@@ -56,9 +70,9 @@ public class SkullRenderer implements ArmorRenderer {
         ModelData data = new ModelData();
         ModelPartData root = data.getRoot();
         ModelPartBuilder skull = ModelPartBuilder.create()
-            .uv(0, 0).cuboid(-4.5f, -10, -4.5f, 9, 3, 9)      // dome
+            .uv(0, 0).cuboid(-4.8f, -10, -4.8f, 9.6f, 3, 9.6f)      // dome
             .uv(0, 0).cuboid(-3, -11, -3, 6, 1, 6)
-            .uv(0, 0).cuboid(-4.5f, -7, 2.5f, 9, 6, 2)        // back
+            .uv(0, 0).cuboid(-4.8f, -7, 2.5f, 9.6f, 6, 2.3f)        // back
             .uv(0, 0).cuboid(-2, -8, -5.5f, 4, 3, 2)          // bridge
             .uv(0, 0).cuboid(-1.5f, -5, -6, 3, 2, 2)
             .uv(64, 0).cuboid(-1.5f, -4, -7, 3, 2, 2)         // black beak
@@ -76,6 +90,35 @@ public class SkullRenderer implements ArmorRenderer {
             pupils.uv(64, 0).cuboid(x - 0.3f, -6.6f, -6.1f, 0.6f, 2.2f, 0.2f);
             lids.uv(0, 0).cuboid(x - 1.5f, -7.5f, -5.8f, 3, 4, 1);
             addWing(root, side < 0 ? "right_wing" : "left_wing", side);
+        }
+        // Long black horns: swept back, the tips curving up (shown with the heart).
+        ModelPartBuilder horns = ModelPartBuilder.create().uv(64, 0);
+        float[][] curve = {{-11.5f, -2, 2, 3}, {-12.6f, 0.5f, 1.8f, 3}, {-13.3f, 3, 1.6f, 3}, {-13.5f, 5.5f, 1.4f, 3},
+            {-14.3f, 8, 1.2f, 2.5f}, {-16, 10, 1, 1.5f}, {-18, 10.8f, 0.8f, 1}, {-19.5f, 11, 0.5f, 0.6f}};
+        for (int side = -1; side <= 1; side += 2) {
+            for (float[] c : curve) {
+                horns.cuboid(side * 3.6f - c[2] / 2, c[0], c[1], c[2], c[2] + 0.4f, c[3]);
+            }
+        }
+        root.addChild("horns", horns, ModelTransform.NONE);
+        // Black head, so that the player's skin does not show through the eyes.
+        root.addChild("hood", ModelPartBuilder.create().uv(64, 0).cuboid(-4, -8, -4, 8, 8, 8, new Dilation(0.53f)),
+            ModelTransform.NONE);
+        // Feathers flowing from the head onto the shoulders and chest.
+        ModelPartData plumage = root.addChild("plumage", ModelPartBuilder.create(), ModelTransform.NONE);
+        int n = 0;
+        for (int row = 0; row < 3; row++) {
+            for (int i = -3; i <= 3; i++) {
+                float length = 4.5f - Math.abs(i) * 0.5f - row * 0.5f;
+                plumage.addChild("chest" + n++, ModelPartBuilder.create().uv(64, 32).cuboid(-0.7f, 0, 0, 1.4f, length, 0.3f),
+                    ModelTransform.of(i * 1.2f, row * 1.8f - 0.5f, -2.4f - (2 - row) * 0.2f, 0, 0, i * -0.12f));
+            }
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            for (int i = 0; i < 6; i++) {
+                plumage.addChild("shoulder" + n++, ModelPartBuilder.create().uv(64, 32).cuboid(-0.8f, 0, -0.2f, 1.6f, 4, 0.4f),
+                    ModelTransform.of(side * (2 + i * 0.9f), -0.6f, (i % 3 - 1) * 1.6f, 0, 0, side * -(0.6f + i * 0.13f)));
+            }
         }
         root.addChild("skull", skull, ModelTransform.NONE);
         root.addChild("eyes", eyes, ModelTransform.NONE);

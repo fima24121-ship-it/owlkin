@@ -25,7 +25,8 @@ public abstract class ArmPoseMixin {
             ModelPart arm = pose.side < 0 ? leftArm : rightArm;
             ModelPart other = pose.side < 0 ? rightArm : leftArm;
             arm.pitch = -1.6f - pose.up;
-            arm.yaw = pose.side;
+            float sweep = Math.min(1f, pose.ticks / 6f);
+            arm.yaw = pose.side * (1.6f - 2.2f * sweep);
             other.pitch = -0.4f;
             other.yaw = -pose.side * 0.8f;
         } else {

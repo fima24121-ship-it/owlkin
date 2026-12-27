@@ -20,6 +20,15 @@ public class OwlKing implements ModInitializer {
     public static final Item SKULL = new ArmorItem(ArmorMaterials.NETHERITE, EquipmentSlot.HEAD,
         new Item.Settings().group(ItemGroup.COMBAT).rarity(Rarity.EPIC).fireproof());
 
+    public static final Item HEART = new ArmorItem(ArmorMaterials.NETHERITE, EquipmentSlot.CHEST,
+        new Item.Settings().group(ItemGroup.COMBAT).rarity(Rarity.EPIC).fireproof());
+
+    /** The heart only works together with the skull. */
+    public static boolean hasHeart(PlayerEntity player) {
+        return player.getEquippedStack(EquipmentSlot.HEAD).isOf(SKULL)
+            && player.getEquippedStack(EquipmentSlot.CHEST).isOf(HEART);
+    }
+
     /** Powers work while the skull is worn and the main hand is empty. */
     public static boolean hasPower(PlayerEntity player) {
         return player.getEquippedStack(EquipmentSlot.HEAD).isOf(SKULL) && player.getMainHandStack().isEmpty();
@@ -28,6 +37,7 @@ public class OwlKing implements ModInitializer {
     @Override
     public void onInitialize() {
         Registry.register(Registry.ITEM, new Identifier("owlking", "skull"), SKULL);
+        Registry.register(Registry.ITEM, new Identifier("owlking", "heart"), HEART);
         AttackBlockCallback.EVENT.register((player, world, hand, pos, side) ->
             hasPower(player) ? ActionResult.FAIL : ActionResult.PASS);
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hit) ->
