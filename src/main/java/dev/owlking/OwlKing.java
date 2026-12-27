@@ -1,6 +1,7 @@
 package dev.owlking;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
@@ -16,6 +17,7 @@ import net.minecraft.util.registry.Registry;
 
 public class OwlKing implements ModInitializer {
     public static final Identifier CAST = new Identifier("owlking", "cast");
+    public static final Identifier CONFIG = new Identifier("owlking", "config");
     public static final Identifier FX = new Identifier("owlking", "fx");
     public static final Item SKULL = new ArmorItem(ArmorMaterials.NETHERITE, EquipmentSlot.HEAD,
         new Item.Settings().group(ItemGroup.COMBAT).rarity(Rarity.EPIC).fireproof());
@@ -45,6 +47,15 @@ public class OwlKing implements ModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(CAST, (server, player, handler, buf, sender) -> {
             int skill = buf.readInt();
             server.execute(() -> Powers.cast(player, skill));
+        });
+        ServerPlayerEvents.ALLOW_DEATH.register((player, source, amount) -> Powers.allowDeath(player, source));
+        ServerPlayNetworking.registerGlobalReceiver(CONFIG, (server, player, handler, buf, sender) -> {
+            float damage = buf.readFloat(), cooldown = buf.readFloat();
+            server.execute(() -> {
+                if (!player.hasPermissionLevel(2) && server.isDedicated()) return;
+                if (damage >= 0.1f && damage <= 100) Powers.damageScale = damage;
+                if (cooldown >= 0.1f && cooldown <= 10) Powers.cooldownScale = cooldown;
+            });
         });
         ServerTickEvents.END_SERVER_TICK.register(Powers::tick);
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> Powers.stop());

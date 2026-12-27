@@ -1,8 +1,5 @@
 package dev.owlking;
 
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.LivingEntity;
@@ -28,20 +25,13 @@ public final class Heart {
     private static final int HOLE_TIME = 600;
     private static final Random RANDOM = new Random();
     private static final List<Hole> HOLES = new ArrayList<>();
-    private static final List<Wipe> WIPES = new ArrayList<>();
 
     private static class Hole {
         ServerPlayerEntity owner;
         ServerWorld world;
-        Vec3d center;
+        Vec3d center, back;
+        double ground;
         int age;
-    }
-
-    private static class Wipe {
-        ServerPlayerEntity owner;
-        ServerWorld world;
-        BlockPos base;
-        int y = 30;
     }
 
     static boolean isHole(ServerPlayerEntity player) {
@@ -102,69 +92,99 @@ public final class Heart {
             PacketByteBuf buf = Powers.packet(8);
             buf.writeInt(player.getId());
             buf.writeInt(70);
-            Powers.send((ServerWorld) player.world, player.getPos(), buf);
+            Powers.send((ServerWorld) player.world, player.getPos(), buf, 96);
             Powers.sound(player, SoundEvents.ENTITY_WITHER_SPAWN, 1.3f);
         }
         state.hadHeart = heart;
+
+        if (!player.isAlive()) {
+            state.rageUsed = false;
+            state.rage = 0;
+            state.taken = 0;
+            return;
+        }
+        if (skull) {
+            // For every 3 hearts the owl loses, the attacker takes half a slash.
+            float lost = state.lastHealth - player.getHealth();
+            LivingEntity attacker = player.getAttacker();
+            if (lost > 0 && attacker != null && attacker != player && attacker.isAlive()) {
+                state.taken += lost;
+                while (state.taken >= 6) {
+                    state.taken -= 6;
+                    Powers.hurt(player, attacker, 2.5f * Powers.power(player));
+                }
+            }
+            if (!state.rageUsed && !free && player.getHealth() <= 2) rage(player, state);
+            if (state.rage > 0 && state.rage-- % 20 == 0) { // drains half a heart from everyone around
+                for (Entity e : player.world.getOtherEntities(player, player.getBoundingBox().expand(100),
+                        e -> e instanceof LivingEntity && e.isAlive() && e.squaredDistanceTo(player) <= 10000)) {
+                    e.timeUntilRegen = 0;
+                    e.damage(DamageSource.player(player), 1);
+                    player.heal(1);
+                }
+            }
+        }
+        state.lastHealth = player.getHealth();
     }
 
-    /** With the heart, the grid skill removes 90% of the blocks within 30. */
-    static void wipe(ServerPlayerEntity player) {
-        if (!player.getAbilities().allowModifyWorld) return;
-        Wipe w = new Wipe();
-        w.owner = player;
-        w.world = (ServerWorld) player.world;
-        w.base = player.getBlockPos();
-        WIPES.add(w);
+    static void rage(ServerPlayerEntity player, Powers.State state) {
+        state.rageUsed = true;
+        state.rage = 100;
+        PacketByteBuf buf = Powers.packet(15);
+        buf.writeInt(player.getId());
+        buf.writeInt(100);
+        Powers.send((ServerWorld) player.world, player.getPos(), buf, 150);
+        Powers.sound(player, SoundEvents.ENTITY_ENDER_DRAGON_GROWL, 0.8f);
     }
 
     static void openHole(ServerPlayerEntity player) {
         Hole h = new Hole();
         h.owner = player;
         h.world = (ServerWorld) player.world;
-        h.center = player.getPos().add(0, 8, 0);
+        h.center = player.getPos().add(0, 12, 0);
+        h.ground = player.getY();
+        h.back = Vec3d.fromPolar(0, player.getYaw()).multiply(-1);
         HOLES.add(h);
         player.getAbilities().flying = true;
         player.sendAbilitiesUpdate();
-        player.requestTeleport(h.center.x, h.center.y, h.center.z);
         PacketByteBuf buf = Powers.packet(10);
         Powers.write(buf, h.center);
         buf.writeInt(HOLE_TIME);
         buf.writeInt(player.getId());
-        Powers.send(h.world, h.center, buf);
+        Powers.send(h.world, h.center, buf, 256);
         Powers.sound(player, SoundEvents.ENTITY_WITHER_DEATH, 0.5f);
     }
 
     static void tick() {
-        WIPES.removeIf(Heart::runWipe);
         HOLES.removeIf(Heart::runHole);
     }
 
     static void stop() {
         HOLES.forEach(h -> h.owner.setInvisible(false));
         HOLES.clear();
-        WIPES.clear();
     }
 
-    private static boolean runWipe(Wipe w) {
-        for (int layer = 0; layer < 6 && w.y >= -30; layer++, w.y--) {
-            for (int x = -30; x <= 30; x++) {
-                for (int z = -30; z <= 30; z++) {
-                    if (x * x + w.y * w.y + z * z > 900) continue;
-                    if (Math.abs(x) <= 1 && Math.abs(z) <= 1 && w.y < 0 && w.y >= -5) continue; // footing stays
-                    if (RANDOM.nextInt(10) == 0) continue;
-                    erase(w.owner, w.world, w.base.add(x, w.y, z));
-                }
-            }
+    /** A jagged scar in the ground, with a red bolt from the hole to its start. */
+    private static void scar(Hole h, double x, double z, int length) {
+        double angle = RANDOM.nextDouble() * Math.PI * 2;
+        List<Vec3d> points = new ArrayList<>();
+        BlockPos.Mutable pos = new BlockPos.Mutable();
+        for (int i = 0; i < length; i++) {
+            if (i % 5 == 0) angle += (RANDOM.nextDouble() - 0.5) * 2.2;
+            x += Math.cos(angle);
+            z += Math.sin(angle);
+            pos.set(x, h.ground + 8, z);
+            if (!h.world.isChunkLoaded(pos)) break;
+            for (int k = 0; k < 24 && h.world.getBlockState(pos).getCollisionShape(h.world, pos).isEmpty(); k++) pos.move(0, -1, 0);
+            Powers.erase(h.owner, h.world, pos);
+            if (i % 5 == 0) points.add(new Vec3d(x, pos.getY() + 1.05, z));
         }
-        return w.y < -30;
-    }
-
-    private static void erase(ServerPlayerEntity owner, ServerWorld world, BlockPos pos) {
-        BlockState state = world.getBlockState(pos);
-        if (state.isAir() || state.getHardness(world, pos) < 0 || state.hasBlockEntity()
-                || !world.canPlayerModifyAt(owner, pos)) return;
-        world.setBlockState(pos, Blocks.AIR.getDefaultState(), 18);
+        if (points.size() < 2) return;
+        PacketByteBuf buf = Powers.packet(14);
+        Powers.write(buf, h.center);
+        buf.writeInt(points.size());
+        points.forEach(p -> Powers.write(buf, p));
+        Powers.send(h.world, h.center, buf, 512);
     }
 
     private static boolean runHole(Hole h) {
@@ -174,14 +194,26 @@ public final class Heart {
             owner.setInvisible(false);
             return true;
         }
-        double core = 2 + 8.0 * h.age / HOLE_TIME;
+        if (h.age > HOLE_TIME) { // after the great cut: the owl watches, then falls
+            if (h.age < HOLE_TIME + 60) return false;
+            owner.setInvisible(false);
+            owner.damage(DamageSource.OUT_OF_WORLD, 1_000_000f);
+            return true;
+        }
+        double core = 3 + 12.0 * h.age / HOLE_TIME;
         owner.setInvisible(true);
-        owner.timeUntilRegen = 20; // untouchable while being the hole
+        owner.timeUntilRegen = 20;
         owner.fallDistance = 0;
         owner.setHealth(owner.getMaxHealth());
-        if (owner.getPos().squaredDistanceTo(h.center) > 4) owner.requestTeleport(h.center.x, h.center.y, h.center.z);
+        // The owner watches from a distance that grows with the hole.
+        double distance = core * 2.2 + 14;
+        Vec3d view = h.center.add(h.back.multiply(distance)).add(0, distance * 0.25, 0);
+        Vec3d look = h.center.subtract(view.add(0, 1.6, 0));
+        float yaw = (float) Math.toDegrees(Math.atan2(-look.x, look.z));
+        float pitch = (float) -Math.toDegrees(Math.atan2(look.y, Math.hypot(look.x, look.z)));
+        owner.networkHandler.requestTeleport(view.x, view.y, view.z, yaw, pitch);
 
-        for (Entity e : h.world.getOtherEntities(owner, new Box(h.center, h.center).expand(60), e -> !e.isSpectator())) {
+        for (Entity e : h.world.getOtherEntities(owner, new Box(h.center, h.center).expand(80), e -> !e.isSpectator())) {
             if (!(e instanceof LivingEntity) && !(e instanceof ItemEntity)) continue;
             Vec3d to = h.center.subtract(e.getPos());
             if (to.length() < core) {
@@ -189,39 +221,38 @@ public final class Heart {
                 else e.damage(DamageSource.player(owner), 1_000_000f);
                 continue;
             }
-            e.setVelocity(e.getVelocity().multiply(0.8).add(to.normalize().multiply(0.15 + 0.35 * h.age / HOLE_TIME)));
+            e.setVelocity(e.getVelocity().multiply(0.8).add(to.normalize().multiply(0.25 + 0.55 * h.age / HOLE_TIME)));
             e.velocityModified = true;
         }
-        if (owner.getAbilities().allowModifyWorld) { // the ground is torn away
-            double reach = 6 + 24.0 * h.age / HOLE_TIME;
-            for (int i = 0; i < 250; i++) {
-                BlockPos pos = new BlockPos(h.center.x + (RANDOM.nextDouble() * 2 - 1) * reach,
-                    h.center.y - 8 + (RANDOM.nextDouble() * 2 - 0.8) * reach * 0.6,
-                    h.center.z + (RANDOM.nextDouble() * 2 - 1) * reach);
-                erase(owner, h.world, pos);
-            }
+        double reach = 10 + 40.0 * h.age / HOLE_TIME;
+        for (int i = 0; i < 600; i++) { // blocks are ripped out of the ground
+            Powers.erase(owner, h.world, new BlockPos(h.center.x + (RANDOM.nextDouble() * 2 - 1) * reach,
+                h.ground - 8 + RANDOM.nextDouble() * 24, h.center.z + (RANDOM.nextDouble() * 2 - 1) * reach));
+        }
+        if (h.age % 12 == 0) {
+            scar(h, h.center.x + (RANDOM.nextDouble() * 2 - 1) * 45, h.center.z + (RANDOM.nextDouble() * 2 - 1) * 45,
+                30 + RANDOM.nextInt(71));
         }
         if (h.age < HOLE_TIME) return false;
 
-        // The final shock wave.
-        owner.setInvisible(false);
-        owner.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING, 200, 0, false, false));
-        for (Entity e : h.world.getOtherEntities(owner, new Box(h.center, h.center).expand(400),
+        // One flat cut through everything within 500 blocks.
+        for (Entity e : h.world.getOtherEntities(owner, new Box(h.center, h.center).expand(500, 40, 500),
                 e -> e instanceof LivingEntity && e.isAlive())) {
-            Vec3d away = e.getPos().subtract(h.center);
-            if (away.length() > 400) continue;
-            if (away.length() < 100) Powers.hurt(owner, e, 2000);
-            e.addVelocity(away.normalize().x * 2, 0.8, away.normalize().z * 2);
-            e.velocityModified = true;
+            if (Math.hypot(e.getX() - h.center.x, e.getZ() - h.center.z) <= 500) Powers.hurt(owner, e, 1000);
+        }
+        for (int x = -80; x <= 80; x++) {
+            for (int z = -80; z <= 80; z++) {
+                if (x * x + z * z <= 6400) Powers.erase(owner, h.world, new BlockPos(h.center.x + x, h.ground + 1, h.center.z + z));
+            }
+        }
+        for (int i = 0; i < 120; i++) { // scars everywhere that is loaded
+            double a = RANDOM.nextDouble() * Math.PI * 2, r = RANDOM.nextDouble() * 500;
+            scar(h, h.center.x + Math.cos(a) * r, h.center.z + Math.sin(a) * r, 30 + RANDOM.nextInt(71));
         }
         PacketByteBuf buf = Powers.packet(11);
         Powers.write(buf, h.center);
-        for (ServerPlayerEntity p : h.world.getPlayers()) {
-            if (p.squaredDistanceTo(h.center) <= 160000) {
-                ServerPlayNetworking.send(p, OwlKing.FX, net.fabricmc.fabric.api.networking.v1.PacketByteBufs.copy(buf));
-            }
-        }
+        Powers.send(h.world, h.center, buf, 512);
         Powers.sound(owner, SoundEvents.ENTITY_GENERIC_EXPLODE, 0.4f);
-        return true;
+        return false;
     }
 }

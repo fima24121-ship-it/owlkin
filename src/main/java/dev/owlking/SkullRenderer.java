@@ -41,7 +41,14 @@ public class SkullRenderer implements ArmorRenderer {
         }
         root.getChild("hood").render(matrices, vc, light, OverlayTexture.DEFAULT_UV);
         boolean heart = entity instanceof PlayerEntity player && OwlKing.hasHeart(player);
-        if (heart) root.getChild("horns").render(matrices, vc, light, OverlayTexture.DEFAULT_UV);
+        float horn = heart ? 2f : 1f; // the heart doubles the horns
+        for (int side = -1; side <= 1; side += 2) {
+            matrices.push();
+            matrices.translate(side * 3.8f / 16, -9.5f / 16, -1f / 16);
+            matrices.scale(horn, horn, horn);
+            root.getChild(side < 0 ? "horn_right" : "horn_left").render(matrices, vc, light, OverlayTexture.DEFAULT_UV);
+            matrices.pop();
+        }
         matrices.pop();
 
         matrices.push();
@@ -84,23 +91,32 @@ public class SkullRenderer implements ArmorRenderer {
             // hollow eye tube
             skull.uv(0, 0).cuboid(x - 2.5f, -8.5f, -6, 5, 1, 2).uv(0, 0).cuboid(x - 2.5f, -3.5f, -6, 5, 1, 2)
                 .uv(0, 0).cuboid(x - 2.5f, -7.5f, -6, 1, 4, 2).uv(0, 0).cuboid(x + 1.5f, -7.5f, -6, 1, 4, 2);
-            // lens-shaped eye: thick in the middle, thin at the edges
-            eyes.uv(0, 32).cuboid(x - 1, -7.2f, -5.6f, 2, 1, 1).uv(0, 32).cuboid(x - 1.5f, -6.2f, -5.9f, 3, 1.4f, 1)
-                .uv(0, 32).cuboid(x - 1, -4.8f, -5.6f, 2, 1, 1);
+            // cheek bone, heavy brow and a fang
+            skull.uv(0, 0).cuboid(x - 2.2f, -2.6f, -5.6f, 4.4f, 1, 1.6f).uv(0, 0).cuboid(x + side * 1.4f - 0.7f, -3.4f, -5.2f, 1.4f, 2.4f, 1.6f)
+                .uv(0, 0).cuboid(x - 2.6f, -9.3f, -6.3f, 5.2f, 1, 1.4f).uv(0, 0).cuboid(x - side * 1.8f - 0.6f, -8.9f, -6.6f, 1.2f, 1, 1)
+                .uv(64, 0).cuboid(side * 1.2f - 0.3f, -2, -6.6f, 0.6f, 1.6f, 0.6f);
+            // round eye: rings of different width
+            eyes.uv(0, 32).cuboid(x - 0.7f, -7.5f, -5.5f, 1.4f, 0.5f, 1).uv(0, 32).cuboid(x - 1.3f, -7, -5.7f, 2.6f, 0.7f, 1)
+                .uv(0, 32).cuboid(x - 1.6f, -6.3f, -5.9f, 3.2f, 1.6f, 1).uv(0, 32).cuboid(x - 1.3f, -4.7f, -5.7f, 2.6f, 0.7f, 1)
+                .uv(0, 32).cuboid(x - 0.7f, -4, -5.5f, 1.4f, 0.5f, 1);
             pupils.uv(64, 0).cuboid(x - 0.3f, -6.6f, -6.1f, 0.6f, 2.2f, 0.2f);
             lids.uv(0, 0).cuboid(x - 1.5f, -7.5f, -5.8f, 3, 4, 1);
             addWing(root, side < 0 ? "right_wing" : "left_wing", side);
         }
-        // Long black horns: swept back, the tips curving up (shown with the heart).
-        ModelPartBuilder horns = ModelPartBuilder.create().uv(64, 0);
-        float[][] curve = {{-11.5f, -2, 2, 3}, {-12.6f, 0.5f, 1.8f, 3}, {-13.3f, 3, 1.6f, 3}, {-13.5f, 5.5f, 1.4f, 3},
-            {-14.3f, 8, 1.2f, 2.5f}, {-16, 10, 1, 1.5f}, {-18, 10.8f, 0.8f, 1}, {-19.5f, 11, 0.5f, 0.6f}};
+        // Ridged black horns, swept back with the tips curving up. Built around their own base.
+        float[][] curve = {{0, -1, 2.3f, 2}, {-0.9f, 0.6f, 2f, 2}, {-1.6f, 2.3f, 1.9f, 1.6f}, {-2, 3.7f, 1.6f, 2},
+            {-2.2f, 5.4f, 1.5f, 1.4f}, {-2.5f, 6.6f, 1.2f, 2}, {-3.3f, 8.2f, 1.1f, 1.4f}, {-4.5f, 9.2f, 0.9f, 1.1f},
+            {-5.9f, 9.7f, 0.7f, 0.9f}, {-7.2f, 9.7f, 0.45f, 0.6f}};
         for (int side = -1; side <= 1; side += 2) {
-            for (float[] c : curve) {
-                horns.cuboid(side * 3.6f - c[2] / 2, c[0], c[1], c[2], c[2] + 0.4f, c[3]);
+            ModelPartBuilder horn = ModelPartBuilder.create().uv(64, 0);
+            for (int i = 0; i < curve.length; i++) {
+                float[] c = curve[i];
+                float x = side * i * 0.18f;
+                horn.cuboid(x - c[2] / 2, c[0] - c[2] / 2, c[1], c[2], c[2] + 0.3f, c[3]);
+                if (i < 7) horn.cuboid(x - c[2] / 2 - 0.2f, c[0] - c[2] / 2 - 0.2f, c[1] + 0.2f, c[2] + 0.4f, c[2] + 0.7f, 0.4f);
             }
+            root.addChild(side < 0 ? "horn_right" : "horn_left", horn, ModelTransform.NONE);
         }
-        root.addChild("horns", horns, ModelTransform.NONE);
         // Black head, so that the player's skin does not show through the eyes.
         root.addChild("hood", ModelPartBuilder.create().uv(64, 0).cuboid(-4, -8, -4, 8, 8, 8, new Dilation(0.53f)),
             ModelTransform.NONE);

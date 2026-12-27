@@ -9,7 +9,6 @@ import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawableHelper;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.network.PacketByteBuf;
@@ -20,51 +19,54 @@ import org.lwjgl.glfw.GLFW;
 
 public class OwlKingClient implements ClientModInitializer {
     private int held;
-    private boolean gridDown, worldDown, useDown;
+    private boolean useDown;
+    private final boolean[] keyDown = new boolean[4];
+    // Fixed keys, read directly: a key binding on T would break the chat binding.
+    private static final int[] KEYS = {GLFW.GLFW_KEY_G, GLFW.GLFW_KEY_H, GLFW.GLFW_KEY_T, GLFW.GLFW_KEY_R};
 
     @Override
     public void onInitializeClient() {
-        KeyBinding grid = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.owlking.grid",
-            InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_G, "category.owlking"));
-        KeyBinding worldCut = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.owlking.world",
-            InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, "category.owlking"));
         ArmorRenderer.register(new SkullRenderer(), OwlKing.SKULL);
         ArmorRenderer.register(new HeartRenderer(), OwlKing.HEART);
         WorldRenderEvents.AFTER_ENTITIES.register(Effects::render);
+        OwlSettings.init();
 
         ClientPlayNetworking.registerGlobalReceiver(OwlKing.FX, (client, handler, buf, sender) -> {
             PacketByteBuf copy = PacketByteBufs.copy(buf);
             client.execute(() -> Effects.receive(copy));
         });
 
+        ClientTickEvents.START_CLIENT_TICK.register(client -> {
+            // With the skull on and an empty hand, T is a skill and does not open the chat ("/" still works).
+            if (client.player != null && client.currentScreen == null && OwlKing.hasPower(client.player)) {
+                while (client.options.chatKey.wasPressed()) { }
+            }
+        });
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             Effects.tick(client);
-            // Keys are read directly, so another binding on the same key cannot swallow them.
-            boolean g = pressed(client, grid), h = pressed(client, worldCut);
-            boolean gNow = g && !gridDown, hNow = h && !worldDown;
-            gridDown = g;
-            worldDown = h;
-            if (client.player == null || client.currentScreen != null) {
+            HeartFx.tick(client);
+            boolean[] now = new boolean[4];
+            for (int i = 0; i < 4; i++) {
+                boolean down = InputUtil.isKeyPressed(client.getWindow().getHandle(), KEYS[i]);
+                now[i] = down && !keyDown[i];
+                keyDown[i] = down;
+            }
+            if (client.player == null || client.currentScreen != null || !OwlKing.hasPower(client.player)) {
                 held = 0;
                 return;
             }
-            if (!OwlKing.hasPower(client.player)) {
-                if ((gNow || hNow) && client.player.getEquippedStack(EquipmentSlot.HEAD).isOf(OwlKing.SKULL)) {
-                    client.player.sendMessage(new LiteralText("Убери предмет из правой руки"), true);
-                }
-                held = 0;
-                return;
+            if (now[0]) { // G: territory. Shift + S + G: black hole.
+                cast(client.player.isSneaking() && client.options.backKey.isPressed() ? Powers.HOLE : Powers.DOMAIN);
             }
+            if (now[1]) cast(Powers.WORLD);
+            if (now[2]) cast(Powers.GRID);
+            if (now[3]) cast(Powers.BURST);
             boolean use = client.options.useKey.isPressed();
-            if (use && !useDown && client.player.isSneaking() && OwlKing.hasHeart(client.player)) cast(Powers.HOLE);
+            if (use && !useDown && !client.player.isSneaking()) cast(Powers.INSTANT);
             useDown = use;
-            if (gNow) cast(Powers.GRID);
-            if (hNow) cast(Powers.WORLD);
             if (client.options.attackKey.isPressed()) {
-                // Click for one slash, hold to keep throwing. Shift + click opens the domain.
-                if (held == 0 && client.player.isSneaking()) cast(Powers.DOMAIN);
-                else if (held % 4 == 0 && !client.player.isSneaking()) cast(Powers.SLASH);
-                held++;
+                if (held++ % 4 == 0) cast(Powers.SLASH);
             } else held = 0;
         });
 
@@ -72,31 +74,18 @@ public class OwlKingClient implements ClientModInitializer {
             MinecraftClient client = MinecraftClient.getInstance();
             if (client.player == null) return;
             int w = client.getWindow().getScaledWidth(), h = client.getWindow().getScaledHeight();
-            Vec3d pos = client.player.getPos();
-            if (Effects.domainTicks > 0 && pos.squaredDistanceTo(Effects.domain) < 1600) {
-                DrawableHelper.fill(matrices, 0, 0, w, h, 0x66000000); // slight blinding
+            if (HeartFx.overhead > 0) {
+                HeartFx.overheadView(client, matrices, w, h);
+                return;
             }
+            HeartFx.hearts(client, matrices, w, h);
             HeartFx.hud(client, matrices, w, h);
             if (Effects.sceneTicks > 0) {
                 Cutscene.draw(client, matrices, w, h);
                 return;
             }
-            if (!OwlKing.hasPower(client.player)) return;
-            for (int i = 0; i < 10; i++) {
-                int x = w / 2 - 50 + i * 10;
-                DrawableHelper.fill(matrices, x, h - 62, x + 8, h - 58, i < Effects.charges ? 0xFFD11A2A : 0x66000000);
-            }
-            String text = "Shift+ЛКМ: " + (Effects.domainCd > 0 ? Effects.domainCd + "с" : "✔")
-                + "   G: " + (Effects.gridCd > 0 ? Effects.gridCd + "с" : "✔")
-                + "   H: " + (Effects.worldCd > 0 ? Effects.worldCd + "с" : Effects.charges == 10 ? "✔" : "10/10");
-            client.textRenderer.drawWithShadow(matrices, text, w / 2f - client.textRenderer.getWidth(text) / 2f, h - 74, 0xFFFFFF);
+            if (OwlKing.hasPower(client.player)) HeartFx.panel(client, matrices, w, h);
         });
-    }
-
-    private static boolean pressed(MinecraftClient client, KeyBinding binding) {
-        InputUtil.Key key = KeyBindingHelper.getBoundKeyOf(binding);
-        return key.getCategory() == InputUtil.Type.KEYSYM && key.getCode() > 0
-            && InputUtil.isKeyPressed(client.getWindow().getHandle(), key.getCode());
     }
 
     private static void cast(int skill) {
