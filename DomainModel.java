@@ -16,7 +16,8 @@ public final class DomainModel {
     private static ModelPart root;
     private static int count;
 
-    public static void render(WorldRenderContext context, MatrixStack matrices, Vec3d center, float yaw, boolean heart, float rise) {
+    public static void render(WorldRenderContext context, MatrixStack matrices, Vec3d center, float yaw, boolean heart,
+                              int radius, float rise) {
         if (root == null) root = build().createModel();
         VertexConsumer vc = context.consumers().getBuffer(RenderLayer.getEntityCutoutNoCull(TEXTURE));
         matrices.push();
@@ -27,12 +28,34 @@ public final class DomainModel {
         root.getChild("skull").render(matrices, vc, 0xC000C0, OverlayTexture.DEFAULT_UV);
         if (heart) root.getChild("eyes").render(matrices, vc, 0xF000F0, OverlayTexture.DEFAULT_UV);
         matrices.pop();
-        for (int i = 0; i < 48; i++) { // red rocks around the edge of the territory
-            double a = i * Math.PI / 24;
+        if (heart) { // two more owl skulls at the sides
+            for (int s = -1; s <= 1; s += 2) {
+                matrices.push();
+                matrices.translate(s * 11, 0, -2);
+                matrices.multiply(Vec3f.POSITIVE_Y.getDegreesQuaternion(s * -25));
+                matrices.scale(2, 2 * rise, 2);
+                root.getChild("skull").render(matrices, vc, 0xB000B0, OverlayTexture.DEFAULT_UV);
+                root.getChild("eyes").render(matrices, vc, 0xF000F0, OverlayTexture.DEFAULT_UV);
+                matrices.pop();
+            }
+        }
+        String[] minis = {"mini_white", "mini_red", "mini_grey"};
+        for (int i = 0; i < 36; i++) { // little skulls scattered on the floor
+            double a = i * 2.39996, r = 8 + (i % 12) * (radius - 12) / 12.0;
             matrices.push();
-            matrices.translate(Math.cos(a) * 38.5, 0, Math.sin(a) * 38.5);
+            matrices.translate(Math.cos(a) * r, 0, Math.sin(a) * r);
+            matrices.multiply(Vec3f.POSITIVE_Y.getDegreesQuaternion(i * 97));
+            float size = 1.2f + (i % 4) * 0.45f;
+            matrices.scale(size, size * rise, size);
+            root.getChild(minis[i % 3]).render(matrices, vc, 0xC000C0, OverlayTexture.DEFAULT_UV);
+            matrices.pop();
+        }
+        for (int i = 0; i < 64; i++) { // red rocks around the edge
+            double a = i * Math.PI / 32;
+            matrices.push();
+            matrices.translate(Math.cos(a) * (radius - 1.5), 0, Math.sin(a) * (radius - 1.5));
             matrices.multiply(Vec3f.POSITIVE_Y.getDegreesQuaternion(i * 67));
-            float size = 3 + (i * 7 % 5) * 0.8f;
+            float size = (3 + (i * 7 % 5) * 0.8f) * radius / 45f;
             matrices.scale(size, size * rise, size);
             root.getChild("rock").render(matrices, vc, 0xA000A0, OverlayTexture.DEFAULT_UV);
             matrices.pop();
@@ -54,6 +77,19 @@ public final class DomainModel {
         ModelData data = new ModelData();
         ModelPartData skull = data.getRoot().addChild("skull", ModelPartBuilder.create(), ModelTransform.NONE);
         ModelPartData rock = data.getRoot().addChild("rock", ModelPartBuilder.create(), ModelTransform.NONE);
+        String[] names = {"mini_white", "mini_red", "mini_grey"};
+        int[][] colors = {{0, 0}, {0, 128}, {0, 96}};
+        for (int i = 0; i < 3; i++) {
+            ModelPartData mini = data.getRoot().addChild(names[i], ModelPartBuilder.create(), ModelTransform.NONE);
+            int u = colors[i][0], v = colors[i][1];
+            box(mini, u, v, -4, 2, -4, 8, 6, 7);
+            box(mini, u, v, -2.5f, 0, 0, 5, 2, 4);
+            box(mini, 128, 0, -3.2f, 3.5f, 3.1f, 2.4f, 2.4f, 0.3f);
+            box(mini, 128, 0, 0.8f, 3.5f, 3.1f, 2.4f, 2.4f, 0.3f);
+            box(mini, 128, 128, -2.4f, 4.3f, 3.4f, 0.8f, 0.8f, 0.2f);
+            box(mini, 128, 128, 1.6f, 4.3f, 3.4f, 0.8f, 0.8f, 0.2f);
+            box(mini, 128, 0, -0.8f, 1, 3, 1.6f, 3, 2.5f);
+        }
         // black eyes with red pupils, only with the heart
         ModelPartData eyes = data.getRoot().addChild("eyes", ModelPartBuilder.create(), ModelTransform.NONE);
         for (int s = -1; s <= 1; s += 2) {
@@ -67,12 +103,13 @@ public final class DomainModel {
         box(skull, 0, 0, -6, 35, -15, 12, 2, 6);
         box(skull, 0, 0, -9, 25, -9, 18, 7, 4);
         box(skull, 0, 0, -9, 10, -16, 18, 4, 8);
-        // upper beak with black hook
-        box(skull, 0, 0, -7, 24, -5, 14, 4, 6);
-        box(skull, 0, 0, -5, 23, 1, 10, 4, 6);
-        box(skull, 128, 0, -3.5f, 22, 7, 7, 4, 5);
-        box(skull, 128, 0, -2, 19, 10, 4, 5, 4);
-        box(skull, 128, 0, -1, 15, 12, 2, 5, 2);
+        // wide open beak with black hook
+        box(skull, 0, 0, -7, 28, -5, 14, 4, 6);
+        box(skull, 0, 0, -5, 27.5f, 1, 10, 4, 6);
+        box(skull, 0, 0, -2, 32, -4, 4, 1.5f, 10);
+        box(skull, 128, 0, -3.5f, 26.5f, 7, 7, 4, 5);
+        box(skull, 128, 0, -2, 23, 10, 4, 5, 4);
+        box(skull, 128, 0, -1, 19, 12, 2, 5, 2);
         // lower jaw: the floor on which the caster stands
         box(skull, 0, 0, -9, 8, -10, 18, 3, 10);
         box(skull, 0, 0, -7, 8, 0, 14, 3, 6);
@@ -88,16 +125,27 @@ public final class DomainModel {
             box(skull, 128, 0, x - 4, 19, -11, 8, 8, 1);
             box(skull, 128, 128, x - 1.5f, 21.5f, -10, 3, 3, 1);
             box(skull, 128, 128, x - 0.5f, 20, -9.5f, 1, 6, 0.5f);
-            // horns curving up and forward
-            tilted(skull, 128, 0, s * 9, 33, -13, 4, 9, 4, 0, 0, s * -0.6f);
-            tilted(skull, 128, 0, s * 14, 40, -13, 3, 7, 3, 0.3f, 0, s * -0.2f);
-            tilted(skull, 128, 128, s * 15.3f, 46, -11, 1.5f, 5, 1.5f, 0.8f, 0, s * 0.3f);
+            // long ridged horns: out, back, then up
+            float[][] horn = {{9, 34, -12, 5}, {11.5f, 37, -14, 4.6f}, {13.5f, 39.5f, -16.5f, 4.2f}, {15.5f, 41.5f, -19.5f, 3.8f},
+                {17, 42.5f, -23, 3.3f}, {18, 43.5f, -26.5f, 2.8f}, {18.8f, 46, -29, 2.3f}, {19.3f, 49, -30, 1.7f}, {19.6f, 51.5f, -30, 1}};
+            for (float[] p : horn) {
+                box(skull, 128, 0, s * p[0] - p[3] / 2, p[1] - p[3] / 2, p[2] - p[3] / 2, p[3], p[3], p[3] + 1);
+                box(skull, 0, 128, s * p[0] - p[3] / 2 - 0.4f, p[1] - p[3] / 2 - 0.4f, p[2], p[3] + 0.8f, p[3] + 0.8f, 0.8f);
+            }
+            // cheek bones, brow ridges and round rims around the eyes
+            box(skull, 0, 0, x - 6, 13, -5, 12, 2.5f, 4);
+            box(skull, 0, 0, x + s * 5 - 1.5f, 14, -8, 3, 6, 5);
+            tilted(skull, 0, 0, x, 30, -2.5f, 13, 2.5f, 3, 0, 0, s * 0.22f);
+            for (int i = 0; i < 12; i++) {
+                double a = i * Math.PI / 6;
+                box(skull, 0, 0, x + (float) Math.cos(a) * 5.6f - 1.3f, 23 + (float) Math.sin(a) * 5.6f - 1.3f, -4, 2.6f, 2.6f, 2);
+            }
             // jaw struts, teeth and ribs
             tilted(skull, 0, 0, s * 10, 10, -8, 3, 14, 3, 0, 0, s * -0.3f);
             for (int i = 0; i < 6; i++) {
                 float tx = s * (8 - i * 1.1f), tz = -5 + i * 3.3f;
                 tilted(skull, 0, 0, tx, 11, tz, 1.2f, 3 + i % 2, 1.2f, 0, 0, 0);
-                tilted(skull, 128, 128, tx * 0.7f, 23.5f, tz + 1, 0.8f, 2, 0.8f, (float) Math.PI, 0, 0);
+                tilted(skull, 128, 128, tx * 0.7f, 27.8f, tz + 1, 0.8f, 2, 0.8f, (float) Math.PI, 0, 0);
             }
             for (int i = 0; i < 4; i++) {
                 float z = -16 - i * 5;

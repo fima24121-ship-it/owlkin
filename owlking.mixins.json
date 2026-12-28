@@ -1,1 +1,1 @@
-{"required": true, "package": "dev.owlking.mixin", "compatibilityLevel": "JAVA_17", "client": ["ArmPoseMixin", "FlightLeanMixin"], "injectors": {"defaultRequire": 1}}
+{"required": true, "package": "dev.owlking.mixin", "compatibilityLevel": "JAVA_17", "client": ["ArmPoseMixin", "FlightLeanMixin", "ShaderInvoker", "FirstPersonArmsMixin"], "injectors": {"defaultRequire": 1}}
