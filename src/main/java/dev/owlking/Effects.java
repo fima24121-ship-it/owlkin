@@ -42,9 +42,11 @@ public final class Effects {
         float roll;
         int life;
         boolean heart;
+        int style;
     }
 
     private static class Line {
+        boolean flat;
         Vec3d from, to;
         int life = 16;
     }
@@ -82,6 +84,7 @@ public final class Effects {
             boolean done = buf.readBoolean();
             Blade blade = BLADES.computeIfAbsent(id, k -> new Blade());
             blade.heart = buf.readBoolean();
+            blade.style = buf.readInt();
             blade.prev = blade.pos == null ? pos.subtract(dir.multiply(2)) : blade.pos;
             blade.pos = pos;
             blade.dir = dir;
@@ -149,6 +152,13 @@ public final class Effects {
             storm.heart = buf.readBoolean();
             for (int i = 0, n = buf.readInt(); i < n; i++) storm.targets.add(buf.readInt());
             STORMS.add(storm);
+        } else if (type == 17) {
+            Line line = new Line();
+            line.flat = true;
+            line.life = 10;
+            line.from = read(buf);
+            line.to = read(buf);
+            LINES.add(line);
         } else if (type == 15) {
             rageCaster = buf.readInt();
             rageTicks = buf.readInt();
@@ -248,12 +258,20 @@ public final class Effects {
         VertexConsumer glow = context.consumers().getBuffer(RenderLayer.getLightning());
         for (Blade b : BLADES.values()) {
             Vec3d pos = b.prev.lerp(b.pos, delta);
-            double size = b.heart ? 2 : 1;
-            crescent(glow, m, pos, b.dir, b.roll, 1.5 * size, 0.14, 255, 255, 255, 235);
-            crescent(glow, m, pos, b.dir, b.roll, 1.75 * size, 0.32, 210, 220, 255, 90);
-            crescent(glow, m, pos.subtract(b.dir.multiply(0.8)), b.dir, b.roll - 12, 1.2 * size, 0.08, 230, 235, 255, 80);
+            double size = b.style > 0 ? 0.45 : b.heart ? 2 : 1;
+            boolean red = b.style == 2;
+            int gb = red ? 25 : 255;
+            crescent(glow, m, pos, b.dir, b.roll, 1.5 * size, 0.14, 255, gb, gb, 235);
+            crescent(glow, m, pos, b.dir, b.roll, 1.75 * size, 0.32, red ? 200 : 210, red ? 0 : 220, red ? 10 : 255, 90);
+            crescent(glow, m, pos.subtract(b.dir.multiply(0.8)), b.dir, b.roll - 12, 1.2 * size, 0.08, 255, red ? 20 : 235, red ? 20 : 255, 80);
         }
-        for (Line line : LINES) instantWall(glow, m, line);
+        for (Line line : LINES) {
+            if (line.flat) {
+                int a = line.life * 22;
+                beam(glow, m, line.from, line.to, 0.06, 255, 255, 255, a);
+                beam(glow, m, line.from, line.to, 0.22, 235, 240, 255, a / 3);
+            } else instantWall(glow, m, line);
+        }
         for (Storm s : STORMS) storm(context, glow, m, s, time, delta);
         for (Scar s : SCARS) scar(glow, m, s);
         auras(context, glow, m, time);
@@ -439,13 +457,13 @@ public final class Effects {
     private static void instantWall(VertexConsumer glow, Matrix4f m, Line line) {
         int alpha = Math.min(245, line.life * 17);
         Vec3d dir = line.to.subtract(line.from), side = new Vec3d(-dir.z, 0, dir.x).normalize();
-        quad(glow, m, line.from.add(0, -3, 0), line.to.add(0, -3, 0), line.to.add(0, 150, 0), line.from.add(0, 150, 0),
+        quad(glow, m, line.from.add(0, -3, 0), line.to.add(0, -3, 0), line.to.add(0, 40, 0), line.from.add(0, 40, 0),
             255, 255, 255, alpha / 2);
         Random random = new Random(line.from.hashCode());
-        for (int i = 0; i < 40; i++) { // many fine strokes, like a sketch of light
-            Vec3d base = line.from.add(dir.multiply(i / 40.0));
+        for (int i = 0; i < 16; i++) { // a few fine strokes, like a sketch of light
+            Vec3d base = line.from.add(dir.multiply(i / 16.0));
             double lean = (random.nextDouble() - 0.5) * 1.2;
-            beam(glow, m, base.add(0, -3, 0), base.add(side.multiply(lean)).add(0, 20 + random.nextDouble() * 60, 0),
+            beam(glow, m, base.add(0, -3, 0), base.add(side.multiply(lean)).add(0, 10 + random.nextDouble() * 25, 0),
                 0.05, 255, 255, 255, alpha);
             Vec3d edge = base.add(side.multiply(i % 2 == 0 ? 1.3 : -1.3));
             beam(glow, m, edge, edge.add(random.nextGaussian() * 0.5, random.nextDouble() * 2.5, random.nextGaussian() * 0.5),

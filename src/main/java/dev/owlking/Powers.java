@@ -28,9 +28,9 @@ import java.util.*;
 public final class Powers {
     public static final int SLASH = 0, DOMAIN = 1, GRID = 2, WORLD = 3, HOLE = 4, INSTANT = 5, BURST = 6;
     /** Cooldowns in ticks, by skill id. */
-    public static final int[] COOLDOWN = {30, 600, 400, 700, 2400, 80, 140};
+    public static final int[] COOLDOWN = {30, 600, 400, 700, 2400, 100, 140};
     /** Slash charges each skill spends. */
-    public static final int[] COST = {1, 10, 2, 5, 1, 1, 1};
+    public static final int[] COST = {1, 10, 2, 5, 1, 2, 1};
     public static float damageScale = 1, cooldownScale = 1; // set from the Esc menu
     // Balanced for a 2000 HP boss: at least 3 minutes. The heart triples all of these.
     private static final float SLASH_DAMAGE = 5, DOMAIN_DAMAGE = 40, GRID_DAMAGE = 30, WORLD_DAMAGE = 70,
@@ -204,33 +204,58 @@ public final class Powers {
         }
     }
 
-    /** Right click: an instant vertical cut straight ahead, 100 blocks long. */
+    /** Right click: an instant straight line where you look. It damages everything on it, but only breaks the first block. */
     private static void instant(ServerPlayerEntity player) {
         ServerWorld world = (ServerWorld) player.world;
-        Vec3d dir = Vec3d.fromPolar(0, player.getYaw()), side = new Vec3d(-dir.z, 0, dir.x);
-        Vec3d from = player.getPos().add(dir.multiply(1.5)), to = player.getPos().add(dir.multiply(100));
-        for (double d = 1.5; d <= 100; d += 0.5) {
-            Vec3d p = player.getPos().add(dir.multiply(d));
-            for (int y = -4; y <= 30; y++) erase(player, world, new BlockPos(p.x, p.y + y, p.z));
-            if (RANDOM.nextInt(7) == 0) { // ragged edges near the ground
-                Vec3d edge = p.add(side.multiply(RANDOM.nextBoolean() ? 1 : -1));
-                for (int y = -2; y <= 0; y++) erase(player, world, new BlockPos(edge.x, edge.y + y, edge.z));
+        Vec3d from = player.getEyePos().add(0, -0.2, 0), dir = player.getRotationVector();
+        Vec3d end = from.add(dir.multiply(100));
+        for (double d = 1; d <= 100; d += 0.4) {
+            Vec3d p = from.add(dir.multiply(d));
+            BlockPos pos = new BlockPos(p);
+            if (!world.isChunkLoaded(pos)) { end = p; break; }
+            if (!world.getBlockState(pos).getCollisionShape(world, pos).isEmpty()) {
+                erase(player, world, pos);
+                end = p;
+                break;
             }
         }
-        Box area = new Box(from, to).expand(2, 0, 2).stretch(0, 30, 0).stretch(0, -5, 0);
-        for (Entity e : world.getOtherEntities(player, area, e -> e instanceof LivingEntity && e.isAlive())) {
-            double along = (e.getX() - player.getX()) * dir.x + (e.getZ() - player.getZ()) * dir.z;
-            double off = (e.getX() - player.getX()) * side.x + (e.getZ() - player.getZ()) * side.z;
-            if (along > 0 && along <= 100 && Math.abs(off) <= 1.2 + e.getWidth() / 2) {
-                hurt(player, e, INSTANT_DAMAGE * power(player));
+        for (Entity e : world.getOtherEntities(player, new Box(from, end).expand(2), e -> e instanceof LivingEntity && e.isAlive())) {
+            if (e.getBoundingBox().expand(0.5).raycast(from, end).isPresent()) {
+                hurt(player, e, SLASH_DAMAGE * 2 * power(player));
             }
+        }
+        PacketByteBuf buf = packet(17);
+        write(buf, from);
+        write(buf, end);
+        send(world, player.getPos(), buf, 160);
+        swing(player);
+        sound(player, SoundEvents.ENTITY_PLAYER_ATTACK_SWEEP, 0.6f);
+    }
+
+    /** One vertical white wall of the H skill. 1-3 blocks wide with ragged edges and heights. */
+    private static void wall(ServerPlayerEntity player, Vec3d origin, Vec3d dir, double length, float damage) {
+        ServerWorld world = (ServerWorld) player.world;
+        Vec3d side = new Vec3d(-dir.z, 0, dir.x);
+        Vec3d from = origin.add(dir.multiply(1.5)), to = origin.add(dir.multiply(length));
+        for (double d = 1.5; d <= length; d += 0.5) {
+            Vec3d p = origin.add(dir.multiply(d));
+            for (int off = -1; off <= 1; off++) {
+                if (off != 0 && RANDOM.nextInt(100) >= 40) continue;
+                Vec3d q = p.add(side.multiply(off));
+                int low = -3 + RANDOM.nextInt(3) - 1, high = 22 + RANDOM.nextInt(5) - 2;
+                for (int y = low; y <= high; y++) erase(player, world, new BlockPos(q.x, q.y + y, q.z), true);
+            }
+        }
+        Box area = new Box(from, to).expand(2, 0, 2).stretch(0, 26, 0).stretch(0, -4, 0);
+        for (Entity e : world.getOtherEntities(player, area, e -> e instanceof LivingEntity && e.isAlive())) {
+            double along = (e.getX() - origin.x) * dir.x + (e.getZ() - origin.z) * dir.z;
+            double off = (e.getX() - origin.x) * side.x + (e.getZ() - origin.z) * side.z;
+            if (along > 0 && along <= length && Math.abs(off) <= 1.4 + e.getWidth() / 2) hurt(player, e, damage);
         }
         PacketByteBuf buf = packet(12);
         write(buf, from);
         write(buf, to);
         send(world, player.getPos(), buf, 160);
-        swing(player);
-        sound(player, SoundEvents.ENTITY_PLAYER_ATTACK_SWEEP, 0.6f);
     }
 
     /** J: blades rise from the back, then keep slicing through their target like boomerangs. */
@@ -239,23 +264,18 @@ public final class Powers {
         List<Entity> targets = world.getOtherEntities(player, player.getBoundingBox().expand(30),
             e -> e instanceof LivingEntity && e.isAlive() && e.squaredDistanceTo(player) <= 900);
         if (targets.isEmpty()) return false;
-        boolean heart = OwlKing.hasHeart(player);
         Vec3d forward = Vec3d.fromPolar(0, player.getYaw()), side = new Vec3d(-forward.z, 0, forward.x);
-        for (int t = 0; t < Math.min(10, targets.size()); t++) {
-            int count = heart ? 4 : 3;
-            for (int i = 0; i < count; i++) {
-                Boomerang b = new Boomerang();
-                b.owner = player;
-                b.world = world;
-                b.target = (LivingEntity) targets.get(t);
-                b.big = heart && i == 0;
-                b.start = player.getPos().add(0, 1.3, 0).subtract(forward.multiply(0.7))
-                    .add(side.multiply((i - (count - 1) / 2.0) * 0.8 + (t - 1) * 0.15));
-                b.pos = b.start;
-                b.dir = new Vec3d(0, 1, 0);
-                b.age = -i * 3;
-                BOOMERANGS.add(b);
-            }
+        int count = OwlKing.hasHeart(player) ? 8 : 5;
+        for (int i = 0; i < count; i++) { // one after another: one, two, three...
+            Boomerang b = new Boomerang();
+            b.owner = player;
+            b.world = world;
+            b.target = (LivingEntity) targets.get(i % targets.size()); // each goes for a different enemy
+            b.start = player.getPos().add(0, 1.3, 0).subtract(forward.multiply(0.7)).add(side.multiply((i % 3 - 1) * 0.5));
+            b.pos = b.start;
+            b.dir = new Vec3d(0, 1, 0);
+            b.age = -i * 8;
+            BOOMERANGS.add(b);
         }
         swing(player);
         sound(player, SoundEvents.ENTITY_PLAYER_ATTACK_SWEEP, 1.2f);
@@ -265,7 +285,7 @@ public final class Powers {
     private static boolean fly(Boomerang b) {
         if (++b.age < 0) return false;
         Vec3d old = b.pos;
-        boolean done = b.age > 140 || !b.target.isAlive() || b.target.world != b.world;
+        boolean done = b.age > 400 || !b.target.isAlive() || b.target.world != b.world;
         if (b.age <= 20) { // smooth rise of 5 blocks
             double t = b.age / 20.0;
             b.pos = b.start.add(0, 5 * t * t * (3 - 2 * t), 0);
@@ -281,7 +301,7 @@ public final class Powers {
             b.pos = b.pos.add(b.dir.multiply(speed));
             boolean through = b.overshoot == 0 && b.target.getBoundingBox().expand(0.6).raycast(old, b.pos).isPresent();
             if (through || b.overshoot == 0 && b.pos.squaredDistanceTo(middle) < 1) {
-                gentleHurt(b.owner, b.target, BURST_DAMAGE / 10 * power(b.owner));
+                gentleHurt(b.owner, b.target, BURST_DAMAGE / 4 * power(b.owner));
                 b.overshoot = 4 + RANDOM.nextInt(5);
                 b.dir = b.dir.add(RANDOM.nextGaussian() * 0.35, RANDOM.nextGaussian() * 0.25,
                     RANDOM.nextGaussian() * 0.35).normalize();
@@ -294,7 +314,8 @@ public final class Powers {
         write(buf, moved.lengthSquared() > 0.0001 ? moved.normalize() : b.dir);
         buf.writeFloat(b.id * 67f);
         buf.writeBoolean(done);
-        buf.writeBoolean(b.big);
+        buf.writeBoolean(false);
+        buf.writeInt(OwlKing.hasHeart(b.owner) ? 2 : 1); // small blades, red with the heart
         send(b.world, b.pos, buf, 96);
         return done;
     }
@@ -400,6 +421,7 @@ public final class Powers {
         buf.writeFloat(s.roll);
         buf.writeBoolean(done);
         buf.writeBoolean(s.heart);
+        buf.writeInt(0);
         send(s.world, s.pos, buf, 96);
         return done;
     }
@@ -557,7 +579,12 @@ public final class Powers {
                 for (int z = -r; z <= r; z++) {
                     if (x * x + z * z > r * r || (Math.floorMod(x, 5) != 0 && Math.floorMod(z, 5) != 0)) continue;
                     if (w.y < 0 && Math.abs(x) <= 2 && Math.abs(z) <= 2) continue; // keep the footing
-                    if (dangerous(Math.floorDiv(x, 5), Math.floorDiv(z, 5), w.seed)) erase(w.owner, w.world, w.base.add(x, w.y, z));
+                    if (dangerous(Math.floorDiv(x, 5), Math.floorDiv(z, 5), w.seed)) {
+                        erase(w.owner, w.world, w.base.add(x, w.y, z), true);
+                        if (RANDOM.nextInt(10) == 0) { // the edge sometimes crumbles a block further
+                            erase(w.owner, w.world, w.base.add(x + RANDOM.nextInt(3) - 1, w.y, z + RANDOM.nextInt(3) - 1), true);
+                        }
+                    }
                 }
             }
         }
@@ -565,24 +592,34 @@ public final class Powers {
     }
 
     private static void worldCut(ServerPlayerEntity player) {
-        Trench c = new Trench();
-        c.owner = player;
-        c.world = (ServerWorld) player.world;
-        c.dir = Vec3d.fromPolar(0, player.getYaw());
-        c.start = player.getPos().add(c.dir.multiply(2));
-        TRENCHES.add(c);
-        PacketByteBuf buf = packet(5);
-        write(buf, c.start);
-        write(buf, c.dir);
-        buf.writeInt(player.getId());
-        send(c.world, player.getPos(), buf, 200);
+        Vec3d pos = player.getPos();
+        float yaw = player.getYaw();
+        if (OwlKing.hasHeart(player)) { // eight walls around, 4x each and the permanent x3
+            for (int k = 0; k < 8; k++) wall(player, pos, Vec3d.fromPolar(0, yaw + k * 45), 30, SLASH_DAMAGE * 12);
+        } else {
+            Vec3d dir = Vec3d.fromPolar(0, yaw), side = new Vec3d(-dir.z, 0, dir.x);
+            wall(player, pos, dir, 30, SLASH_DAMAGE * 5);
+            for (int s = -1; s <= 1; s += 2) wall(player, pos.add(side.multiply(s * 4)), dir, 25.5, SLASH_DAMAGE * 3);
+        }
         swing(player);
-        sound(player, SoundEvents.ENTITY_PLAYER_ATTACK_SWEEP, 0.5f);
+        sound(player, SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 0.5f);
+        sound(player, SoundEvents.ENTITY_GENERIC_EXPLODE, 0.5f);
     }
 
     static boolean erase(ServerPlayerEntity player, ServerWorld world, BlockPos pos) {
+        return erase(player, world, pos, false);
+    }
+
+    /** Stone, iron and gravel are not cut by T and H. */
+    private static boolean hardRock(BlockState s) {
+        return s.isIn(net.minecraft.tag.BlockTags.BASE_STONE_OVERWORLD) || s.isIn(net.minecraft.tag.BlockTags.IRON_ORES)
+            || s.isOf(Blocks.GRAVEL) || s.isOf(Blocks.IRON_BLOCK) || s.isOf(Blocks.COBBLESTONE);
+    }
+
+    static boolean erase(ServerPlayerEntity player, ServerWorld world, BlockPos pos, boolean careful) {
         if (!world.isChunkLoaded(pos)) return false;
         BlockState state = world.getBlockState(pos);
+        if (careful && hardRock(state)) return false;
         if (state.isAir() || state.getHardness(world, pos) < 0 || state.hasBlockEntity()
                 || !player.getAbilities().allowModifyWorld || !world.canPlayerModifyAt(player, pos)
                 || DOMAINS.stream().anyMatch(d -> d.placed.containsKey(pos))) return false;
