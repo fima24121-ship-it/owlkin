@@ -204,29 +204,42 @@ public final class Powers {
         }
     }
 
-    /** Right click: an instant straight line where you look. It damages everything on it, but only breaks the first block. */
+    /** Right click: an instant 60 block wide horizontal line flies where you look (100 blocks).
+     *  In every column it breaks only the first block it touches; mobs are hit all the way through. */
     private static void instant(ServerPlayerEntity player) {
         ServerWorld world = (ServerWorld) player.world;
-        Vec3d from = player.getEyePos().add(0, -0.2, 0), dir = player.getRotationVector();
-        Vec3d end = from.add(dir.multiply(100));
-        for (double d = 1; d <= 100; d += 0.4) {
-            Vec3d p = from.add(dir.multiply(d));
-            BlockPos pos = new BlockPos(p);
-            if (!world.isChunkLoaded(pos)) { end = p; break; }
-            if (!world.getBlockState(pos).getCollisionShape(world, pos).isEmpty()) {
-                erase(player, world, pos);
-                end = p;
-                break;
+        Vec3d origin = player.getEyePos().add(0, -0.2, 0), dir = player.getRotationVector();
+        Vec3d side = Vec3d.fromPolar(0, player.getYaw() + 90), normal = side.crossProduct(dir).normalize();
+        final int half = 30;
+        float[] lengths = new float[half * 2 + 1];
+        for (int i = -half; i <= half; i++) {
+            Vec3d base = origin.add(side.multiply(i));
+            double end = 100;
+            for (double d = 1; d <= 100; d += 0.5) {
+                BlockPos pos = new BlockPos(base.add(dir.multiply(d)));
+                if (!world.isChunkLoaded(pos)) { end = d; break; }
+                if (!world.getBlockState(pos).getCollisionShape(world, pos).isEmpty()) {
+                    erase(player, world, pos);
+                    end = d;
+                    break;
+                }
             }
+            lengths[i + half] = (float) end;
         }
-        for (Entity e : world.getOtherEntities(player, new Box(from, end).expand(2), e -> e instanceof LivingEntity && e.isAlive())) {
-            if (e.getBoundingBox().expand(0.5).raycast(from, end).isPresent()) {
+        Box area = new Box(origin, origin.add(dir.multiply(100))).expand(half + 2);
+        for (Entity e : world.getOtherEntities(player, area, e -> e instanceof LivingEntity && e.isAlive())) {
+            Vec3d rel = e.getBoundingBox().getCenter().subtract(origin);
+            double across = rel.dotProduct(side), along = rel.dotProduct(dir), off = Math.abs(rel.dotProduct(normal));
+            if (Math.abs(across) <= half + 0.5 && along > 0 && along <= 100 && off <= 1.2 + e.getHeight() / 2) {
                 hurt(player, e, SLASH_DAMAGE * 2 * power(player));
             }
         }
-        PacketByteBuf buf = packet(17);
-        write(buf, from);
-        write(buf, end);
+        PacketByteBuf buf = packet(18);
+        write(buf, origin);
+        write(buf, dir);
+        write(buf, side);
+        buf.writeInt(lengths.length);
+        for (float length : lengths) buf.writeFloat(length);
         send(world, player.getPos(), buf, 160);
         swing(player);
         sound(player, SoundEvents.ENTITY_PLAYER_ATTACK_SWEEP, 0.6f);

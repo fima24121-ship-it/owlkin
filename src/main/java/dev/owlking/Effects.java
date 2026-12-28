@@ -45,6 +45,12 @@ public final class Effects {
         int style;
     }
 
+    private static class Sweep {
+        Vec3d origin, dir, side;
+        float[] lengths;
+        int life = 14;
+    }
+
     private static class Line {
         boolean flat;
         Vec3d from, to;
@@ -68,6 +74,7 @@ public final class Effects {
     private static final List<Line> LINES = new ArrayList<>();
     private static final List<Storm> STORMS = new ArrayList<>();
     private static final List<Scar> SCARS = new ArrayList<>();
+    private static final List<Sweep> SWEEPS = new ArrayList<>();
     private static final Map<Integer, float[]> LEAN = new HashMap<>();
 
     public static float lean(PlayerEntity player, float tickDelta) {
@@ -152,6 +159,14 @@ public final class Effects {
             storm.heart = buf.readBoolean();
             for (int i = 0, n = buf.readInt(); i < n; i++) storm.targets.add(buf.readInt());
             STORMS.add(storm);
+        } else if (type == 18) {
+            Sweep sweep = new Sweep();
+            sweep.origin = read(buf);
+            sweep.dir = read(buf);
+            sweep.side = read(buf);
+            sweep.lengths = new float[buf.readInt()];
+            for (int i = 0; i < sweep.lengths.length; i++) sweep.lengths[i] = buf.readFloat();
+            SWEEPS.add(sweep);
         } else if (type == 17) {
             Line line = new Line();
             line.flat = true;
@@ -179,6 +194,7 @@ public final class Effects {
             BLADES.clear();
             POSES.clear();
             LINES.clear();
+            SWEEPS.clear();
             STORMS.clear();
             SCARS.clear();
             LEAN.clear();
@@ -197,6 +213,7 @@ public final class Effects {
         BLADES.values().removeIf(b -> --b.life <= 0);
         POSES.values().removeIf(p -> --p.ticks <= 0);
         LINES.removeIf(l -> --l.life <= 0);
+        SWEEPS.removeIf(s -> --s.life <= 0);
         STORMS.removeIf(s -> --s.life <= 0);
         SCARS.removeIf(s -> ++s.age > 400);
 
@@ -272,6 +289,7 @@ public final class Effects {
                 beam(glow, m, line.from, line.to, 0.22, 235, 240, 255, a / 3);
             } else instantWall(glow, m, line);
         }
+        for (Sweep s : SWEEPS) sweep(glow, m, s);
         for (Storm s : STORMS) storm(context, glow, m, s, time, delta);
         for (Scar s : SCARS) scar(glow, m, s);
         auras(context, glow, m, time);
@@ -433,6 +451,26 @@ public final class Effects {
                 }
             }
         }
+    }
+
+    /** The right click line: one wide horizontal white line that has just flown through the air. */
+    private static void sweep(VertexConsumer glow, Matrix4f m, Sweep s) {
+        int alpha = Math.min(245, s.life * 20);
+        int half = s.lengths.length / 2;
+        Vec3d lastStart = null, lastEnd = null;
+        for (int i = 0; i < s.lengths.length; i++) {
+            Vec3d start = s.origin.add(s.side.multiply(i - half)).add(s.dir.multiply(1.5));
+            Vec3d end = s.origin.add(s.side.multiply(i - half)).add(s.dir.multiply(s.lengths[i]));
+            if (lastEnd != null) {
+                quad(glow, m, lastStart, start, end, lastEnd, 235, 240, 255, alpha / 5); // faint sheet of the flight
+                beam(glow, m, lastEnd, end, 0.1, 255, 255, 255, alpha); // the line itself, hugging what it hit
+                beam(glow, m, lastEnd, end, 0.35, 235, 240, 255, alpha / 3);
+            }
+            if (i % 5 == 0) beam(glow, m, start, end, 0.03, 255, 255, 255, alpha / 2); // streaks of its path
+            lastStart = start;
+            lastEnd = end;
+        }
+        beam(glow, m, s.origin.add(s.side.multiply(-half)), s.origin.add(s.side.multiply(half)), 0.08, 255, 255, 255, alpha);
     }
 
     /** The world cut: a huge white blade into the sky that runs forward and fades in 1.5 s. */
